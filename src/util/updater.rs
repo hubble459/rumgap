@@ -162,8 +162,7 @@ async fn send_notification(db: &DatabaseConnection, manga: &data::manga::Full, i
     // with (wuxia-6a4d2), otherwise FCM rejects every send with SenderIdMismatch.
     let key_path = std::env::var("FCM_SERVICE_ACCOUNT_KEY").unwrap_or_else(|_| "firebase-service-account.json".to_string());
     // Web pushes don't pick up an icon on their own -- the browser shows its default one.
-    let web_icon = std::env::var("WEB_NOTIFICATION_ICON")
-        .unwrap_or_else(|_| "https://manga.quentincorreia.nl/icons/Icon-192.png".to_string());
+    let web_icon = std::env::var("WEB_NOTIFICATION_ICON").ok();
 
     let client = FcmClient::builder()
         .service_account_key_json_path(key_path)
@@ -187,8 +186,8 @@ async fn send_notification(db: &DatabaseConnection, manga: &data::manga::Full, i
                 }),
                 target: Target::Token(target.clone()),
                 android: None,
-                webpush: Some(WebpushConfig {
-                    notification: Some(json!({ "icon": web_icon })),
+                webpush: web_icon.as_ref().map(|icon| WebpushConfig {
+                    notification: Some(json!({ "icon": icon })),
                     ..Default::default()
                 }),
                 apns: None,

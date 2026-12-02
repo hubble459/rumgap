@@ -8,3 +8,8 @@ firebase-service-account.json
 # Claude Code local state (worktrees, local settings) - never commit
 .claude/
 /data
+
+# Deployment-specific config (hosts, domains, certs) - kept out of the public repo
+/nginx.conf
+/docker-compose.prod.yml
+/update-certs.sh
