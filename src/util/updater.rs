@@ -3,7 +3,9 @@ use fcm::message::{Message, Notification, Target, WebpushConfig};
 use fcm::response::FcmResponseError;
 use fcm::FcmClient;
 use migration::{Expr, JoinType};
-use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+};
 use serde_json::json;
 use tokio::time::{self, Duration};
 
@@ -46,7 +48,12 @@ pub async fn watch_updates(db: &DatabaseConnection) {
                 Ok(manga_id) => match get_manga_by_id(db, None, manga_id).await {
                     Ok(saved) => {
                         if saved.count_chapters != manga.count_chapters {
-                            let readers = get_readers(db, manga.id).await;
+                            // A manga that had no chapters yet was just imported, not updated.
+                            let readers = if manga.count_chapters > 0 {
+                                get_readers(db, manga.id, manga.count_chapters).await
+                            } else {
+                                vec![]
+                            };
                             let ids: Vec<String> = readers.into_iter().flat_map(|user| user.device_ids).collect();
 
                             info!("[Auto Update] Successfully updated {}", primary_source.url);
@@ -146,15 +153,26 @@ async fn prefetch_new_chapters(db: &DatabaseConnection, manga_source_id: i32, co
     }
 }
 
-async fn get_readers(db: &DatabaseConnection, manga_id: i32) -> Vec<entity::user::Model> {
-    entity::manga::Entity::find_by_id(manga_id)
-        .find_with_related(entity::user::Entity)
+/// Readers of `manga_id` who had read at least `NOTIFY_MIN_PROGRESS_PERCENT` (default 90)
+/// of the `chapters_before` chapters that existed before this update, so people who only
+/// started the series aren't pinged about chapters they're nowhere near.
+async fn get_readers(db: &DatabaseConnection, manga_id: i32, chapters_before: i64) -> Vec<entity::user::Model> {
+    let min_percent: i64 = std::env::var("NOTIFY_MIN_PROGRESS_PERCENT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(90);
+
+    entity::user::Entity::find()
+        .join(JoinType::InnerJoin, entity::reading::Relation::User.def().rev())
+        .filter(entity::reading::Column::MangaId.eq(manga_id))
+        // Integer math: progress / chapters_before >= min_percent / 100.
+        .filter(Expr::cust_with_values(
+            "reading.progress::bigint * 100 >= $1::bigint * $2::bigint",
+            [chapters_before, min_percent],
+        ))
         .all(db)
         .await
         .unwrap()
-        .into_iter()
-        .flat_map(|(_, users)| users)
-        .collect()
 }
 
 async fn send_notification(db: &DatabaseConnection, manga: &data::manga::Full, ids: &[String]) {
